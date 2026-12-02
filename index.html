@@ -1,0 +1,742 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trail Rider</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bowlby+One&family=Rubik:wght@400;500;600&display=swap">
+<style>
+  :root {
+    --bg: #0e2b34;
+    --muted: #9fc3c9;
+    --ink: #f3f7f4;
+    --sky-top: #6cc3ee;
+    --sky-bottom: #d8f1ee;
+    --sun: #ffe38a;
+    --cloud: #ffffff;
+    --hill-far: #67b78f;
+    --hill-near: #2f8a5f;
+    --road: #454b55;
+    --road-edge: #2c3138;
+    --dash: #f5f1e0;
+    --accent: #ff5a36;
+    --on-accent: #1d0c06;
+    --jacket: #ffcf3f;
+    --pants: #243447;
+    --skin: #f2b68c;
+    --helmet: #2457c5;
+    --wheel: #1b2228;
+    --spoke: #cfd6da;
+    --coin: #ffc928;
+    --coin-dark: #c98f00;
+    --rock: #7d828a;
+    --rock-light: #a3a8b0;
+    --cone: #ff9f1c;
+    --log: #8a5a34;
+    --log-end: #c79562;
+    --hud: #0e2b34;
+    --card: rgba(14, 43, 52, 0.86);
+    --font-display: "Bowlby One", "Arial Black", Impact, sans-serif;
+    --font-body: "Rubik", system-ui, -apple-system, "Segoe UI", sans-serif;
+    color-scheme: dark;
+  }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-body);
+    margin: 0;
+    padding: 20px 16px;
+  }
+  .wrap { max-width: 960px; margin: 0 auto; display: grid; gap: 14px; }
+  h1 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-weight: 400;
+    font-size: clamp(1.7rem, 5.5vw, 2.6rem);
+    letter-spacing: 0.02em;
+  }
+  .sub { margin: 4px 0 0; color: var(--muted); font-size: 0.95rem; }
+  #game {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    border-radius: 14px;
+    background: var(--sky-top);
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: pointer;
+  }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 18px; }
+  #jumpBtn {
+    font-family: var(--font-display);
+    font-size: 1.25rem;
+    letter-spacing: 0.03em;
+    padding: 16px 40px;
+    border: 0;
+    border-radius: 12px;
+    background: var(--accent);
+    color: var(--on-accent);
+    cursor: pointer;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+    flex: 1 1 200px;
+    max-width: 320px;
+  }
+  #jumpBtn:active { transform: translateY(2px); }
+  #jumpBtn:focus-visible, #game:focus-visible { outline: 3px solid var(--jacket); outline-offset: 3px; }
+  .hint { margin: 0; color: var(--muted); font-size: 0.95rem; line-height: 1.45; flex: 1 1 260px; min-width: 0; }
+  .hint b { color: var(--ink); font-weight: 600; }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header>
+    <h1>Trail Rider</h1>
+    <p class="sub">Ride as far as you can. Jump rocks, cones and logs. Grab the coins.</p>
+  </header>
+
+  <canvas id="game" width="800" height="450" tabindex="0" aria-label="Trail Rider game. Press space or tap to jump."></canvas>
+
+  <div class="controls">
+    <button id="jumpBtn" type="button">JUMP</button>
+    <p class="hint"><b>Tap</b> the game, <b>click</b> it, or press <b>Space</b> to jump. Hold a little longer for a higher jump, which you need for the coin arcs.</p>
+  </div>
+</div>
+
+<script>
+(() => {
+  "use strict";
+
+  /* =========================================================
+     1. SETTINGS  (beginners: change these numbers and replay!)
+     ========================================================= */
+  const SETTINGS = {
+    gravity: 2400,        // how hard the ground pulls you down (bigger = snappier jumps)
+    jumpSpeed: 650,       // how fast you launch upward (bigger = higher jumps)
+    holdBoost: 0.45,      // gravity is multiplied by this while you hold the button (smaller = floatier)
+    holdTime: 0.25,       // seconds that holding can make the jump higher
+    startSpeed: 300,      // starting speed in pixels per second
+    maxSpeed: 640,        // top speed
+    speedUp: 1.1,         // speed gained for every meter ridden (top speed arrives around 300 m)
+    minGap: 0.95,         // shortest time between obstacles (seconds)
+    maxGap: 1.8,          // longest time between obstacles (seconds)
+    coinChance: 0.65      // chance an obstacle gets a coin arc above it
+  };
+
+  /* =========================================================
+     2. SETUP: canvas, colors (read from the CSS tokens), sizes
+     ========================================================= */
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+  const jumpBtn = document.getElementById("jumpBtn");
+  // BACKGROUND MUSIC
+
+const bgMusic = new Audio("background.mp3");
+
+bgMusic.loop = true;
+bgMusic.volume = 0.35;
+
+function startMusic() {
+    bgMusic.play().catch(error => {
+        console.log("Music playback blocked:", error);
+    });
+}
+
+function stopMusic() {
+    bgMusic.pause();
+    bgMusic.currentTime = 0;
+}
+  // ================= AUDIO SYSTEM =================
+
+let audioCtx;
+
+function initAudio() {
+  if (!audioCtx) {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  }
+
+  if (audioCtx.state === "suspended") {
+    audioCtx.resume();
+  }
+}
+
+function playTone(freq, duration, type = "sine", volume = 0.15) {
+  if (!audioCtx) return;
+
+  const oscillator = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+
+  oscillator.type = type;
+  oscillator.frequency.setValueAtTime(freq, audioCtx.currentTime);
+
+  gain.gain.setValueAtTime(volume, audioCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(
+    0.001,
+    audioCtx.currentTime + duration
+  );
+
+  oscillator.connect(gain);
+  gain.connect(audioCtx.destination);
+
+  oscillator.start();
+  oscillator.stop(audioCtx.currentTime + duration);
+}
+
+// Jump sound
+function playJump() {
+  playTone(350, 0.15, "sine");
+  playTone(550, 0.2, "sine", 0.1);
+}
+
+// Coin collection sound
+function playCoin() {
+  playTone(880, 0.12, "sine");
+  setTimeout(() => playTone(1320, 0.18, "sine"), 80);
+}
+
+// Crash sound
+function playCrash() {
+  playTone(120, 0.35, "sawtooth", 0.2);
+  playTone(70, 0.4, "square", 0.1);
+}
+
+// Game startup sound
+function playStart() {
+  playTone(440, 0.12);
+  setTimeout(() => playTone(660, 0.15), 120);
+}
+
+  const W = 800;            // the game world is always 800 x 450, we scale it to fit the screen
+  const H = 450;
+  const GROUND = 392;       // y position where the wheels touch the road
+  const BIKE_X = 150;       // the bike stays here; the world scrolls past it
+  const ROAD_TOP = 350;
+
+  const css = getComputedStyle(document.documentElement);
+  const col = (name) => css.getPropertyValue("--" + name).trim();
+  const C = {};
+  ["sky-top", "sky-bottom", "sun", "cloud", "hill-far", "hill-near", "road", "road-edge", "dash",
+   "accent", "jacket", "pants", "skin", "helmet", "wheel", "spoke", "coin", "coin-dark", "rock",
+   "rock-light", "cone", "log", "log-end", "hud", "card", "ink", "muted", "bg"
+  ].forEach((n) => { C[n] = col(n); });
+
+  const FONT_DISPLAY = '"Bowlby One", "Arial Black", Impact, sans-serif';
+  const FONT_BODY = '"Rubik", system-ui, sans-serif';
+
+  const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  let scale = 1;
+  function resize() {
+    const cssW = canvas.clientWidth || W;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round((cssW * dpr * H) / W);
+    scale = canvas.width / W;
+  }
+  if (window.ResizeObserver) new ResizeObserver(resize).observe(canvas);
+  window.addEventListener("resize", resize);
+  resize();
+
+  /* =========================================================
+     3. GAME STATE
+     ========================================================= */
+  let mode = "ready";        // "ready" (title), "playing", or "over"
+  let time = 0;              // total seconds, used for little animations
+  let scroll = 0;            // how far the scenery has moved
+  let speed = SETTINGS.startSpeed;
+  let dist = 0;              // distance ridden in pixels
+  let coinCount = 0;
+  let best = 0;              // best distance in meters
+  let newBest = false;
+
+  let lift = 0;              // how many pixels the bike is above the road
+  let vy = 0;                // vertical speed (positive = going up)
+  let onGround = true;
+  let holdLeft = 0;          // seconds of "hold to jump higher" still available
+  let jumpBuffer = 0;        // remembers a press for a moment so jumps feel forgiving
+  let wheelAngle = 0;
+  let pedalAngle = 0;
+
+  let obstacles = [];
+  let coins = [];
+  let spawnTimer = 1.2;
+
+  let overTime = 0;          // seconds since crashing
+  let shake = 0;
+
+  try { best = parseInt(localStorage.getItem("trail-rider-best") || "0", 10) || 0; } catch (e) { best = 0; }
+
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const meters = () => Math.floor(dist / 40);
+
+  /* =========================================================
+     4. INPUT: keyboard, mouse, touch all feed the same two functions
+     ========================================================= */
+  let keyHeld = false;
+  let ptrHeld = false;
+  const holding = () => keyHeld || ptrHeld;
+
+  function startRun() {
+    startMusic();
+  playStart();
+
+  mode = "playing";
+    speed = SETTINGS.startSpeed;
+    dist = 0;
+    coinCount = 0;
+    newBest = false;
+    lift = 0; vy = 0; onGround = true; holdLeft = 0; jumpBuffer = 0;
+    obstacles = [];
+    coins = [];
+    spawnTimer = 1.2;
+    shake = 0;
+  }
+
+  function press() {
+  initAudio();
+    if (mode === "ready") { startRun(); return; }
+    if (mode === "over") { if (overTime > 0.5) startRun(); return; }
+    jumpBuffer = 0.12;       // the jump happens in update() as soon as the bike is on the ground
+  }
+
+  window.addEventListener("keydown", (e) => {
+    if (e.code === "Space" || e.code === "ArrowUp" || e.code === "KeyW") {
+      e.preventDefault();
+      if (!e.repeat) { keyHeld = true; press(); }
+    }
+  });
+  window.addEventListener("keyup", (e) => {
+    if (e.code === "Space" || e.code === "ArrowUp" || e.code === "KeyW") keyHeld = false;
+  });
+  [canvas, jumpBtn].forEach((el) => {
+    el.addEventListener("pointerdown", (e) => { e.preventDefault(); ptrHeld = true; press(); });
+  });
+  window.addEventListener("pointerup", () => { ptrHeld = false; });
+  window.addEventListener("pointercancel", () => { ptrHeld = false; });
+  window.addEventListener("blur", () => { ptrHeld = false; keyHeld = false; });
+
+  /* =========================================================
+     5. UPDATE: everything that changes each frame
+     ========================================================= */
+  const OBSTACLE_TYPES = [
+    { type: "rock", w: 38, h: 30 },
+    { type: "cone", w: 26, h: 40 },
+    { type: "log",  w: 64, h: 26 }
+  ];
+
+  function spawnCoinArc(centerX, baseLift, n, arc) {
+    for (let i = 0; i < n; i++) {
+      coins.push({
+        x: centerX + (i - (n - 1) / 2) * 32,
+        lift: baseLift + arc * Math.sin((i / (n - 1)) * Math.PI)
+      });
+    }
+  }
+
+  function spawnStuff() {
+    if (Math.random() < 0.2) {
+      // a low row of coins you can ride straight through
+      spawnCoinArc(W + 100, 22, 5, 0);
+    } else {
+      const t = OBSTACLE_TYPES[Math.floor(Math.random() * OBSTACLE_TYPES.length)];
+      obstacles.push({ type: t.type, x: W + 40, w: t.w, h: t.h });
+      if (Math.random() < SETTINGS.coinChance) spawnCoinArc(W + 40 + t.w / 2, t.h + 34, 5, 36);
+    }
+    spawnTimer = rand(SETTINGS.minGap, SETTINGS.maxGap);
+  }
+
+  function crash() {
+    stopMusic();
+  playCrash();
+
+  mode = "over";
+    overTime = 0;
+    shake = 0.25;
+    const m = meters();
+    if (m > best) {
+      best = m;
+      newBest = true;
+      try { localStorage.setItem("trail-rider-best", String(best)); } catch (e) { /* storage can be blocked, that is fine */ }
+    }
+  }
+
+  function update(dt) {
+    time += dt;
+
+    // scenery scrolls while riding, and slowly on the title screen
+    if (mode === "playing") scroll += speed * dt;
+    else if (mode === "ready" && !reduceMotion) scroll += 70 * dt;
+
+    if (mode === "ready") {
+      pedalAngle += 3 * dt;
+      wheelAngle += 4 * dt;
+    }
+
+    if (mode === "playing") {
+      speed = Math.min(SETTINGS.maxSpeed, SETTINGS.startSpeed + SETTINGS.speedUp * meters());
+      dist += speed * dt;
+      wheelAngle += (speed * dt) / 16;
+      pedalAngle += speed * dt * 0.025;
+
+      // --- jumping ---
+      if (jumpBuffer > 0) jumpBuffer -= dt;
+      if (onGround && jumpBuffer > 0) {
+        vy = SETTINGS.jumpSpeed;
+        onGround = false;
+        holdLeft = SETTINGS.holdTime;
+        jumpBuffer = 0;
+      }
+      playJump();
+      if (!onGround) {
+        let g = SETTINGS.gravity;
+        if (holding() && holdLeft > 0 && vy > 0) g *= SETTINGS.holdBoost;
+        holdLeft = Math.max(0, holdLeft - dt);
+        vy -= g * dt;
+        lift += vy * dt;
+        if (lift <= 0) { lift = 0; vy = 0; onGround = true; }
+      }
+
+      // --- spawning ---
+      spawnTimer -= dt;
+      if (spawnTimer <= 0) spawnStuff();
+
+      // --- move things left ---
+      obstacles.forEach((o) => { o.x -= speed * dt; });
+      coins.forEach((c) => { c.x -= speed * dt; });
+      obstacles = obstacles.filter((o) => o.x + o.w > -20);
+      coins = coins.filter((c) => c.x > -20);
+
+      // --- collisions ---
+      const bx0 = BIKE_X - 24;
+      const bx1 = BIKE_X + 30;
+      for (const o of obstacles) {
+        const overlapX = o.x + 4 < bx1 && o.x + o.w - 4 > bx0;
+        if (overlapX && lift < o.h - 4) { crash(); break; }
+      }
+      if (mode === "playing") {
+        coins = coins.filter((c) => {
+          const hit = c.x > bx0 - 10 && c.x < bx1 + 10 && c.lift > lift - 8 && c.lift < lift + 88;
+          if (hit) {
+  coinCount += 1;
+  playCoin();
+}
+          return !hit;
+        });
+      }
+    }
+
+    if (mode === "over") {
+      overTime += dt;
+      shake = Math.max(0, shake - dt);
+    }
+  }
+
+  /* =========================================================
+     6. DRAWING
+     ========================================================= */
+  function rr(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function line(x1, y1, x2, y2, color, width) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  }
+
+  function text(str, x, y, size, color, family, align) {
+    ctx.font = size + "px " + family;
+    ctx.fillStyle = color;
+    ctx.textAlign = align || "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillText(str, x, y);
+  }
+
+  function drawHills(base, a1, p1, a2, p2, offset, color, bottom) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(0, bottom);
+    for (let x = 0; x <= W; x += 8) {
+      const y = base - (a1 * Math.sin((x + offset) / p1) + a2 * Math.sin((x + offset) / p2 + 1.7));
+      ctx.lineTo(x, y);
+    }
+    ctx.lineTo(W, bottom);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  const CLOUDS = [
+    { x: 80, y: 70, s: 1 }, { x: 330, y: 40, s: 0.8 }, { x: 560, y: 95, s: 1.1 }, { x: 760, y: 55, s: 0.9 }
+  ];
+
+  function drawScenery() {
+    // sky
+    const sky = ctx.createLinearGradient(0, 0, 0, ROAD_TOP);
+    sky.addColorStop(0, C["sky-top"]);
+    sky.addColorStop(1, C["sky-bottom"]);
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, W, H);
+
+    // sun
+    ctx.fillStyle = C.sun;
+    ctx.globalAlpha = 0.35;
+    ctx.beginPath(); ctx.arc(650, 92, 52, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.beginPath(); ctx.arc(650, 92, 34, 0, Math.PI * 2); ctx.fill();
+
+    // clouds drift slowly
+    ctx.fillStyle = C.cloud;
+    ctx.globalAlpha = 0.9;
+    CLOUDS.forEach((c) => {
+      const span = W + 240;
+      const x = (((c.x - scroll * 0.04) % span) + span) % span - 120;
+      ctx.beginPath();
+      ctx.arc(x, c.y, 18 * c.s, 0, Math.PI * 2);
+      ctx.arc(x + 20 * c.s, c.y - 8 * c.s, 22 * c.s, 0, Math.PI * 2);
+      ctx.arc(x + 44 * c.s, c.y, 17 * c.s, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.globalAlpha = 1;
+
+    // two layers of hills, the far ones move slower (parallax)
+    drawHills(300, 26, 90, 12, 37, scroll * 0.08, C["hill-far"], ROAD_TOP);
+    drawHills(338, 20, 70, 8, 29, scroll * 0.25, C["hill-near"], ROAD_TOP + 12);
+
+    // road
+    ctx.fillStyle = C.road;
+    ctx.fillRect(0, ROAD_TOP, W, H - ROAD_TOP);
+    ctx.fillStyle = C["road-edge"];
+    ctx.fillRect(0, ROAD_TOP, W, 6);
+
+    // lane dashes
+    ctx.fillStyle = C.dash;
+    const dashOffset = scroll % 90;
+    for (let x = -dashOffset; x < W; x += 90) ctx.fillRect(x, 428, 50, 5);
+
+    // roadside posts
+    ctx.fillStyle = C["road-edge"];
+    const postOffset = scroll % 170;
+    for (let x = -postOffset; x < W; x += 170) {
+      ctx.fillRect(x, ROAD_TOP - 24, 5, 26);
+      ctx.fillStyle = C.dash;
+      ctx.fillRect(x, ROAD_TOP - 24, 5, 6);
+      ctx.fillStyle = C["road-edge"];
+    }
+  }
+
+  function drawObstacle(o) {
+    const x = o.x;
+    const g = GROUND;
+    if (o.type === "rock") {
+      ctx.fillStyle = C.rock;
+      ctx.beginPath();
+      ctx.moveTo(x, g);
+      ctx.lineTo(x + 4, g - o.h * 0.6);
+      ctx.lineTo(x + o.w * 0.3, g - o.h);
+      ctx.lineTo(x + o.w * 0.75, g - o.h * 0.9);
+      ctx.lineTo(x + o.w, g - o.h * 0.3);
+      ctx.lineTo(x + o.w, g);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = C["rock-light"];
+      ctx.beginPath();
+      ctx.moveTo(x + 4, g - o.h * 0.6);
+      ctx.lineTo(x + o.w * 0.3, g - o.h);
+      ctx.lineTo(x + o.w * 0.5, g - o.h * 0.55);
+      ctx.closePath();
+      ctx.fill();
+    } else if (o.type === "cone") {
+      ctx.fillStyle = C["road-edge"];
+      ctx.fillRect(x - 2, g - 5, o.w + 4, 5);
+      ctx.fillStyle = C.cone;
+      ctx.beginPath();
+      ctx.moveTo(x + 2, g - 5);
+      ctx.lineTo(x + o.w / 2, g - o.h);
+      ctx.lineTo(x + o.w - 2, g - 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = C.dash;
+      ctx.beginPath();
+      ctx.moveTo(x + 7, g - 19);
+      ctx.lineTo(x + o.w - 7, g - 19);
+      ctx.lineTo(x + o.w - 10, g - 28);
+      ctx.lineTo(x + 10, g - 28);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      // log lying across the road
+      ctx.fillStyle = C.log;
+      rr(x, g - o.h, o.w, o.h, 8);
+      ctx.fill();
+      ctx.fillStyle = C["log-end"];
+      ctx.beginPath();
+      ctx.ellipse(x + 8, g - o.h / 2, 7, o.h / 2 - 1, 0, 0, Math.PI * 2);
+      ctx.fill();
+      line(x + 18, g - o.h + 7, x + o.w - 10, g - o.h + 7, C["road-edge"], 1.5);
+      line(x + 22, g - 8, x + o.w - 16, g - 8, C["road-edge"], 1.5);
+    }
+  }
+
+  function drawCoin(c) {
+    const y = GROUND - c.lift + Math.sin(time * 4 + c.x * 0.02) * 2;
+    const squash = Math.max(0.3, Math.abs(Math.cos(time * 5 + c.x * 0.05)));
+    ctx.fillStyle = C.coin;
+    ctx.beginPath();
+    ctx.ellipse(c.x, y, 11 * squash, 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = C["coin-dark"];
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(c.x, y, 7 * squash, 7, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  function drawBike() {
+    const crashed = mode === "over";
+    const tilt = crashed
+      ? -Math.min(overTime * 3.5, 1.1)
+      : Math.max(-0.28, Math.min(0.28, -vy * 0.0003));
+
+    // shadow on the road, smaller when the bike is high
+    const sh = Math.max(0.4, 1 - lift / 220);
+    ctx.fillStyle = "rgba(0,0,0,0.25)";
+    ctx.beginPath();
+    ctx.ellipse(BIKE_X, GROUND + 4, 40 * sh, 6 * sh, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.save();
+    ctx.translate(BIKE_X, GROUND - lift);
+    ctx.rotate(tilt);
+
+    // wheels
+    [-26, 26].forEach((hx) => {
+      ctx.strokeStyle = C.wheel;
+      ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(hx, -16, 15, 0, Math.PI * 2); ctx.stroke();
+      for (let i = 0; i < 3; i++) {
+        const a = wheelAngle + (i * Math.PI) / 3;
+        line(hx - Math.cos(a) * 14, -16 - Math.sin(a) * 14, hx + Math.cos(a) * 14, -16 + Math.sin(a) * 14, C.spoke, 1.2);
+      }
+    });
+
+    // cranks and pedals
+    const bbx = 0, bby = -18;
+    const p1x = bbx + Math.cos(pedalAngle) * 10, p1y = bby + Math.sin(pedalAngle) * 10;
+    const p2x = bbx - Math.cos(pedalAngle) * 10, p2y = bby - Math.sin(pedalAngle) * 10;
+
+    // far leg first so the near leg overlaps it
+    const hipX = -9, hipY = -54;
+    function leg(px, py, alpha) {
+      ctx.globalAlpha = alpha;
+      const kx = (hipX + px) / 2 + 7, ky = (hipY + py) / 2 - 3;
+      line(hipX, hipY, kx, ky, C.pants, 6);
+      line(kx, ky, px, py, C.pants, 5);
+      ctx.globalAlpha = 1;
+    }
+    leg(p2x, p2y, 0.7);
+
+    // frame
+    const F = C.accent;
+    line(-26, -16, bbx, bby, F, 4);          // chainstay
+    line(bbx, bby, -10, -46, F, 4);          // seat tube
+    line(-26, -16, -10, -46, F, 4);          // seatstay
+    line(-10, -46, 18, -44, F, 4);           // top tube
+    line(bbx, bby, 18, -44, F, 4);           // down tube
+    line(18, -44, 26, -16, F, 4);            // fork
+    line(18, -44, 16, -54, F, 4);            // stem
+    line(16, -54, 25, -52, C.wheel, 4);      // handlebar
+    line(-16, -49, -4, -49, C.wheel, 4);     // saddle
+
+    // cranks
+    line(bbx, bby, p1x, p1y, C.spoke, 3);
+    line(bbx, bby, p2x, p2y, C.spoke, 3);
+
+    leg(p1x, p1y, 1);
+
+    // rider
+    line(hipX, hipY, 8, -78, C.jacket, 10);  // torso
+    line(8, -77, 24, -53, C.jacket, 5);      // arm
+    ctx.fillStyle = C.skin;
+    ctx.beginPath(); ctx.arc(12, -90, 8, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = C.helmet;
+    ctx.beginPath(); ctx.arc(12, -91, 9.5, Math.PI, Math.PI * 2); ctx.closePath(); ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawHud() {
+    text("DISTANCE", 18, 28, 12, C.hud, FONT_BODY);
+    text(meters() + " m", 18, 52, 26, C.hud, FONT_DISPLAY);
+    text("COINS", W - 18, 28, 12, C.hud, FONT_BODY, "right");
+    text(String(coinCount), W - 18, 52, 26, C.hud, FONT_DISPLAY, "right");
+    text("BEST " + best + " m", W / 2, 28, 12, C.hud, FONT_BODY, "center");
+  }
+
+  function drawCard(title, lines, footer) {
+    const cw = 440, ch = 40 + 54 + lines.length * 26 + 52;
+    const cx = (W - cw) / 2, cy = (H - ch) / 2 - 14;
+    ctx.fillStyle = C.card;
+    rr(cx, cy, cw, ch, 18);
+    ctx.fill();
+    text(title, W / 2, cy + 70, 40, C.ink, FONT_DISPLAY, "center");
+    lines.forEach((l, i) => text(l, W / 2, cy + 108 + i * 26, 17, C.muted, FONT_BODY, "center"));
+    text(footer, W / 2, cy + ch - 24, 19, C.jacket, FONT_BODY, "center");
+  }
+
+  function render() {
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+
+    ctx.save();
+    if (shake > 0) ctx.translate(rand(-5, 5) * (shake / 0.25), rand(-5, 5) * (shake / 0.25));
+
+    drawScenery();
+    obstacles.forEach(drawObstacle);
+    coins.forEach(drawCoin);
+    drawBike();
+    ctx.restore();
+
+    if (mode !== "ready") drawHud();
+
+    if (mode === "ready") {
+      drawCard("Trail Rider", ["Jump the rocks, cones and logs.", "Hold to jump higher and grab the coins."], "Tap or press Space to start");
+    } else if (mode === "over" && overTime > 0.35) {
+      ctx.globalAlpha = Math.min(1, (overTime - 0.35) * 3);
+      drawCard(
+        "Wipeout",
+        [meters() + " m  ·  " + coinCount + " coins", newBest ? "New best distance!" : "Best: " + best + " m"],
+        "Tap or press Space to ride again"
+      );
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  /* =========================================================
+     7. THE GAME LOOP: update + draw, about 60 times a second
+     ========================================================= */
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);   // cap dt so a paused tab doesn't cause a huge jump
+    last = now;
+    update(dt);
+    render();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
